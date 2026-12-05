@@ -196,6 +196,126 @@ async def main():
     b.v("le opzioni della voce stessa non contano i suoi contatti come «in uso»", r["type"] == "create_entry")
 
     # -------------------------------------------------------------------------
+    b.sezione("3c. Frequenza del compressore e produzione (1.1.0)")
+    FREQ = "sensor.pompa_di_calore_pdc_frequenza_compressore"
+    PROD = "sensor.nexus_t_energy_monitor_produzione_fotovoltaico"
+    INV = "sensor.inverter_potenza_attiva"
+
+    def hass_nuovo(produzione_fv: str | None = None, scambio_fv: str = RETE):
+        hass = hass_vero(segno_fv=None)
+        for entity_id in (FREQ, PROD, INV, "sensor.produzione_fv_oggi",
+                          "sensor.inverter_produzione_fotovoltaico_giornaliera"):
+            hass.stati.imposta(entity_id, "0")
+        entita_fv = {"scambio_rete": scambio_fv}
+        if produzione_fv:
+            entita_fv["produzione"] = produzione_fv
+        hass.stati.imposta("sensor.fotovoltaico_mappa_impianto", "5",
+                           {"ruolo": "mappa_fotovoltaico", "entita": entita_fv, "opzioni": {"segno_rete": "prelievo_positivo"}})
+        return hass
+
+    flusso = NexusSgReadyConfigFlow()
+    flusso.hass = hass_nuovo()
+    r = await flusso.async_step_user()
+    b.v("frequenza del compressore proposta dal nome", suggerito(r, "pompa", "frequenza_compressore") == FREQ)
+    b.v("produzione proposta dal nome, non i contatori del giorno", suggerito(r, "rete", "produzione_fv") == PROD)
+    b.v("potenza per Hz 16 W/Hz di default, con l'unita'", voce(r, "pompa", "potenza_per_hz")[0].default == 16
+        and voce(r, "pompa", "potenza_per_hz")[1].config.get("unit_of_measurement") == "W/Hz")
+    b.v("controllo del bollitore acceso di default (come la 1.0.1)", voce(r, "pompa", "controllo_acs")[0].default is True
+        and isinstance(voce(r, "pompa", "controllo_acs")[1], BooleanSelector))
+    b.v("frequenza e produzione facoltative",
+        type(voce(r, "pompa", "frequenza_compressore")[0]).__name__ == "Optional"
+        and type(voce(r, "rete", "produzione_fv")[0]).__name__ == "Optional")
+
+    flusso = NexusSgReadyConfigFlow()
+    flusso.hass = hass_nuovo(produzione_fv=INV)
+    r = await flusso.async_step_user()
+    b.v("la produzione di Nexus Fotovoltaico vince sul nome", suggerito(r, "rete", "produzione_fv") == INV)
+    flusso = NexusSgReadyConfigFlow()
+    flusso.hass = hass_nuovo(produzione_fv=INV, scambio_fv="sensor.altro_scambio")
+    r = await flusso.async_step_user()
+    b.v("Nexus Fotovoltaico su un altro scambio: si torna al nome", suggerito(r, "rete", "produzione_fv") == PROD)
+    flusso = NexusSgReadyConfigFlow()
+    flusso.hass = hass_nuovo(produzione_fv="sensor.sparito")
+    r = await flusso.async_step_user()
+    b.v("produzione della mappa che non esiste piu': si torna al nome", suggerito(r, "rete", "produzione_fv") == PROD)
+
+    flusso = NexusSgReadyConfigFlow()
+    flusso.hass = hass_nuovo()
+    solo_hz = modulo_valido(rete={"produzione_fv": PROD},
+                            pompa={"compressore": "", "frequenza_compressore": FREQ, "potenza_per_hz": 15.5,
+                                   "controllo_acs": False})
+    r = await flusso.async_step_user(solo_hz)
+    b.v("basta la frequenza per sapere se la pompa gira", r["type"] == "create_entry")
+    b.v("frequenza e produzione salvate fra le entita'", r["data"]["entita"].get("frequenza_compressore") == FREQ
+        and r["data"]["entita"].get("produzione_fv") == PROD and "compressore" not in r["data"]["entita"])
+    b.v("potenza per Hz e controllo del bollitore salvati", r["data"]["parametri"]["potenza_per_hz"] == 15.5
+        and r["data"]["parametri"]["controllo_acs"] is False)
+    r = await flusso.async_step_user(modulo_valido(pompa={"compressore": ""}))
+    b.v("senza compressore, potenza e frequenza: errore", r["type"] == "form" and r["errors"] == {"base": "manca_pompa"})
+
+    vecchi = {k: v for k, v in PREDEFINITI.items() if k not in ("potenza_per_hz", "controllo_acs")}
+    entry = Entry({"entita": {"contatto_1": C1, "scambio_rete": RETE, "compressore": COMP, "temperatura_acs": ACS},
+                   "parametri": {**vecchi, "soglia_1": 1100.0}}, entry_id="sg101")
+    opzioni = NexusSgReadyOptionsFlow()
+    opzioni.config_entry = entry
+    opzioni.hass = hass_nuovo()
+    r = await opzioni.async_step_init()
+    b.v("voce della 1.0.1: le opzioni mostrano i nuovi campi coi valori di default",
+        voce(r, "pompa", "potenza_per_hz")[0].default == 16 and voce(r, "pompa", "controllo_acs")[0].default is True
+        and voce(r, "stadi", "soglia_1")[0].default == 1100.0)
+    b.v("voce della 1.0.1: frequenza e produzione non si aggiungono da sole",
+        suggerito(r, "pompa", "frequenza_compressore") is None and suggerito(r, "rete", "produzione_fv") is None)
+    r = await opzioni.async_step_init({"contatti": {"contatto_1": C1}, "rete": {"scambio_rete": RETE},
+                                       "pompa": {"compressore": COMP}})
+    b.v("voce della 1.0.1 salvata senza toccare i nuovi campi: prende i default",
+        r["type"] == "create_entry" and r["data"]["parametri"]["potenza_per_hz"] == 16
+        and r["data"]["parametri"]["controllo_acs"] is True and r["data"]["parametri"]["soglia_1"] == 1100.0)
+    r = await opzioni.async_step_init(modulo_valido(rete={"produzione_fv": PROD},
+                                                    pompa={"frequenza_compressore": FREQ, "controllo_acs": False}))
+    b.v("dalle opzioni si aggiungono frequenza e produzione",
+        r["type"] == "create_entry" and r["data"]["entita"]["frequenza_compressore"] == FREQ
+        and r["data"]["entita"]["produzione_fv"] == PROD and r["data"]["parametri"]["controllo_acs"] is False)
+
+    KWH = "sensor.produzione_fv_cumulativa"
+    hass = hass_nuovo()
+    hass.stati.imposta(KWH, "6.3", {"unit_of_measurement": "kWh"})
+    hass.stati.imposta(PROD, "647", {"unit_of_measurement": "W"})
+    flusso = NexusSgReadyConfigFlow()
+    flusso.hass = hass
+    r = await flusso.async_step_user(modulo_valido(rete={"produzione_fv": KWH}))
+    b.v("contatore di energia scelto come produzione: errore", r["type"] == "form" and r["errors"] == {"base": "non_potenza"})
+    r = await flusso.async_step_user(modulo_valido(pompa={"potenza_pdc": KWH}))
+    b.v("... e come potenza della pompa: errore", r["errors"] == {"base": "non_potenza"})
+    r = await flusso.async_step_user(modulo_valido(rete={"scambio_rete": KWH}))
+    b.v("... e come scambio con la rete: errore", r["errors"] == {"base": "non_potenza"})
+
+    # Un contatore in kWh col nome da potenza, primo in ordine alfabetico.
+    CONTATORE = "sensor.inverter_produzione_fotovoltaico"
+    hass2 = hass_nuovo()
+    hass2.stati.imposta(CONTATORE, "6.3", {"unit_of_measurement": "kWh"})
+    flusso = NexusSgReadyConfigFlow()
+    flusso.hass = hass2
+    r = await flusso.async_step_user()
+    b.v("la proposta salta un contatore in kWh anche col nome giusto", suggerito(r, "rete", "produzione_fv") == PROD)
+    hass2.stati.imposta(CONTATORE, "630", {"unit_of_measurement": "W"})
+    r = await flusso.async_step_user()
+    b.v("sanita': lo stesso nome in W viene proposto (viene prima in ordine alfabetico)",
+        suggerito(r, "rete", "produzione_fv") == CONTATORE)
+    hass3 = hass_nuovo(produzione_fv=KWH)
+    hass3.stati.imposta(KWH, "6.3", {"unit_of_measurement": "kWh"})
+    flusso = NexusSgReadyConfigFlow()
+    flusso.hass = hass3
+    r = await flusso.async_step_user()
+    b.v("nemmeno da Nexus Fotovoltaico si prende un contatore in kWh", suggerito(r, "rete", "produzione_fv") == PROD)
+    r = await flusso.async_step_user(modulo_valido(rete={"produzione_fv": PROD}))
+    b.v("sanita': la produzione in W si salva", r["type"] == "create_entry")
+    opzioni = NexusSgReadyOptionsFlow()
+    opzioni.config_entry = entry
+    opzioni.hass = hass
+    r = await opzioni.async_step_init(modulo_valido(rete={"produzione_fv": KWH}))
+    b.v("anche dalle opzioni", r["type"] == "form" and r["errors"] == {"base": "non_potenza"})
+
+    # -------------------------------------------------------------------------
     b.sezione("4. Traduzioni")
     cartella = os.path.join(os.path.dirname(__file__), "..", "custom_components", "nexus_sg_ready")
     testi = {}
@@ -210,10 +330,21 @@ async def main():
             if v not in sezioni[s]["data"]
         ]
         b.v(f"{nome}: ogni campo ha un'etichetta", mancanti == [])
-        b.v(f"{nome}: ogni errore ha un testo", set(t["config"]["error"]) >= {
-            "mancano_obbligatorie", "entita_ripetuta", "stadio_2_senza_contatto", "soglie_invertite", "fascia_vuota",
-            "manca_pompa", "contatto_in_uso", "contatto_chiuso"})
-        b.v(f"{nome}: opzioni con le stesse sezioni", t["options"]["step"]["init"]["sections"].keys() == sezioni.keys())
+        errori = {"mancano_obbligatorie", "entita_ripetuta", "stadio_2_senza_contatto", "soglie_invertite",
+                  "fascia_vuota", "manca_pompa", "contatto_in_uso", "contatto_chiuso", "non_potenza"}
+        b.v(f"{nome}: ogni errore ha un testo", set(t["config"]["error"]) >= errori)
+        b.v(f"{nome}: anche nelle opzioni", set(t["options"]["error"]) >= errori)
+        opz = t["options"]["step"]["init"]["sections"]
+        b.v(f"{nome}: opzioni con le stesse sezioni", opz.keys() == sezioni.keys())
+        diversi = [
+            f"{s}.{parte}" for s in SEZIONI for parte in ("data", "data_description")
+            if set((opz[s].get(parte) or {})) != set((sezioni[s].get(parte) or {}))
+        ]
+        b.v(f"{nome}: opzioni con le stesse etichette e descrizioni dei campi {diversi or ''}", diversi == [])
+        nuovi = {"rete": ("produzione_fv",), "pompa": ("frequenza_compressore", "potenza_per_hz", "controllo_acs")}
+        senza = [f"{s}.{v}" for s, voci in nuovi.items() for v in voci
+                 if not (sezioni[s].get("data_description") or {}).get(v)]
+        b.v(f"{nome}: i campi nuovi della 1.1.0 hanno la descrizione {senza or ''}", senza == [])
     b.v("strings.json e it.json coincidono", testi["strings.json"] == testi[os.path.join("translations", "it.json")])
 
     b.fine()

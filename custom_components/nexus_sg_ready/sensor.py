@@ -52,7 +52,18 @@ class StadioRichiestoSensor(_SensoreImpianto):
 
     _attr_device_class = SensorDeviceClass.ENUM
     _attr_options = STADI
-    _unrecorded_attributes = frozenset({"motivo", "esubero_lordo", "potenza_pdc", "pompa_in_marcia", "tenuta"})
+    _unrecorded_attributes = frozenset(
+        {
+            "motivo",
+            "esubero_lordo",
+            "potenza_pdc",
+            "potenza_pdc_da",
+            "esubero_limitato",
+            "pompa_in_marcia",
+            "bollitore_in_salita",
+            "tenuta",
+        }
+    )
 
     def __init__(self, impianto: Impianto) -> None:
         super().__init__(impianto, "stadio_richiesto")

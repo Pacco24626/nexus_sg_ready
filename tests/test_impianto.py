@@ -32,7 +32,7 @@ ENTITA = {"contatto_1": C1, "contatto_2": C2, "scambio_rete": RETE, "compressore
 class Banco2:
     """Hass finto, voce, impianto e orologio guidato."""
 
-    def __init__(self, c1="off", c2="off", rete="-400", parametri=None, unita="W") -> None:
+    def __init__(self, c1="off", c2="off", rete="-400", parametri=None, unita="W", entita=None) -> None:
         self.hass = Hass()
         self.hass.stati.imposta(C1, c1)
         self.hass.stati.imposta(C2, c2)
@@ -40,7 +40,7 @@ class Banco2:
         self.hass.stati.imposta(COMP, "off")
         self.hass.stati.imposta(ACS, "46")
         self.entry = Entry(
-            {"entita": dict(ENTITA), "parametri": {**PREDEFINITI, **(parametri or {})}},
+            {"entita": {**ENTITA, **(entita or {})}, "parametri": {**PREDEFINITI, **(parametri or {})}},
             title="Smart Grid PdC",
             entry_id="sg1",
         )
@@ -303,6 +303,74 @@ async def main():
     # fuori dagli assistenti.
     b.v("la modalita' ha categoria «config», quindi non e' esposta a voce",
         getattr(ModalitaSelect, "_attr_entity_category", None) == "config")
+
+    # -------------------------------------------------------------------------
+    b.sezione("14. Frequenza, produzione e bollitore (1.1.0)")
+    FREQ = "sensor.pompa_di_calore_pdc_frequenza_compressore"
+    PROD = "sensor.nexus_t_energy_monitor_produzione_fotovoltaico"
+    # Un mattino in prelievo: 453 W dalla rete, compressore a 36 Hz, 647 W di sole.
+    x = Banco2(rete="-453", entita={"frequenza_compressore": FREQ, "produzione_fv": PROD})
+    x.hass.stati.imposta(COMP, "on")
+    x.hass.stati.imposta(FREQ, "36", {"unit_of_measurement": "Hz"})
+    x.hass.stati.imposta(PROD, "0.647", {"unit_of_measurement": "kW"})
+    await x.imp.async_start()
+    d = x.imp.decisione
+    b.v("36 Hz a 16 W/Hz: la pompa conta 576 W, dalla frequenza", d.potenza_pdc == 576 and d.potenza_da == "frequenza")
+    b.v("esubero lordo -453 + 576 = 123 W, sotto la produzione", d.esubero == 123 and d.limitato is False)
+    b.v("attributi nuovi: da dove viene la potenza, tetto, bollitore",
+        x.imp.attributi["potenza_pdc_da"] == "frequenza" and x.imp.attributi["esubero_limitato"] is False
+        and "bollitore_in_salita" in x.imp.attributi)
+    b.v("e non vanno nel database",
+        {"potenza_pdc_da", "esubero_limitato", "bollitore_in_salita"} <= StadioRichiestoSensor._unrecorded_attributes)
+    x.hass.stati.imposta(FREQ, "unavailable")
+    await x.minuti(2)
+    b.v("frequenza illeggibile da poco: vale l'ultima lettura", x.imp.decisione.potenza_pdc == 576)
+    x.rete(800)
+    await x.minuti(1)
+    b.v("produzione in kW letta in W: l'esubero (800 + 576) si ferma a 647",
+        x.imp.decisione.esubero == 647 and x.imp.decisione.limitato is True
+        and x.imp.attributi["esubero_limitato"] is True)
+    x.hass.stati.imposta(PROD, "unavailable")
+    await x.minuti(1)
+    b.v("produzione illeggibile: nessun tetto, e nessuna grazia", x.imp.decisione.esubero == 1376
+        and x.imp.decisione.limitato is False)
+    x.hass.stati.imposta(PROD, "6.3", {"unit_of_measurement": "kWh"})
+    await x.minuti(1)
+    b.v("un contatore di energia al posto della produzione non fa da tetto (6,3 kWh non sono 6 W)",
+        x.imp.decisione.esubero == 1376 and x.imp.decisione.limitato is False)
+    x.hass.stati.imposta(COMP, "off")
+    x.hass.stati.imposta(FREQ, "0", {"unit_of_measurement": "Hz"})
+    await x.minuti(1)
+    b.v("compressore fermo: la pompa non conta", x.imp.decisione.potenza_pdc == 0
+        and x.imp.decisione.potenza_da == "ferma")
+
+    x = Banco2(rete="-300", entita={"frequenza_compressore": FREQ})
+    x.hass.stati.imposta(COMP, "on")
+    x.hass.stati.imposta(FREQ, "70", {"unit_of_measurement": "Hz"})
+    await x.imp.async_start()
+    for i in range(10):
+        x.hass.stati.imposta(ACS, str(44 + 0.5 * i))
+        await x.minuti(1)
+    b.v("bollitore che sale di 0,5 °C al minuto: in salita", x.imp.decisione.bollitore_in_salita is True)
+    x.hass.stati.imposta(ACS, "unavailable")
+    await x.minuti(1)
+    b.v("bollitore illeggibile: non si sa se sale (l'ultima lettura non vale come bollitore fermo)",
+        x.imp.decisione.bollitore_in_salita is None)
+
+    # La regola del bollitore, invece, tiene l'ultima lettura per 10 minuti.
+    x = Banco2(rete="1500")
+    x.hass.stati.imposta(ACS, "50")
+    await x.imp.async_start()
+    await x.minuti(4)
+    b.v("bollitore a 50 °C (sopra 48): niente stadio 1", x.imp.decisione.stadio == 0
+        and "Bollitore" in x.imp.decisione.motivo)
+    x.hass.stati.imposta(ACS, "unavailable")
+    await x.minuti(6)
+    b.v("bollitore illeggibile da 6 minuti: la regola tiene ancora", x.imp.decisione.stadio == 0
+        and "Bollitore" in x.imp.decisione.motivo)
+    await x.minuti(8)
+    b.v("sanita': passata la grazia la regola non ha piu' il bollitore e lo stadio 1 arriva",
+        x.imp.decisione.stadio == 1)
 
     b.fine()
 

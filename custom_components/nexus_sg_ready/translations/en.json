@@ -23,29 +23,37 @@
           },
           "rete": {
             "name": "Grid",
-            "description": "The grid exchange from the meter: it tells how much is exported.",
+            "description": "The grid exchange from the meter: it tells how much is exported. The solar production, if linked, caps the surplus.",
             "data": {
               "scambio_rete": "Grid exchange",
-              "segno_rete": "Meter sign convention"
+              "segno_rete": "Meter sign convention",
+              "produzione_fv": "Solar production"
             },
             "data_description": {
-              "segno_rete": "Suggested from Nexus Fotovoltaico when it reads the same exchange."
+              "segno_rete": "Suggested from Nexus Fotovoltaico when it reads the same exchange.",
+              "produzione_fv": "Optional. The gross surplus cannot exceed the production: if the heat pump draw is overestimated, the production corrects it. Suggested from Nexus Fotovoltaico when it reads the same exchange."
             }
           },
           "pompa": {
             "name": "Heat pump",
-            "description": "Used to compute the surplus including the heat pump's own draw (so the stage does not drop when the pump starts) and to hold the stage until the cycle ends.",
+            "description": "Used to compute the surplus including the heat pump's own draw (so the stage does not drop when the pump starts) and to hold the stage until the cycle ends. The heat pump draw comes from the measurement if there is one; otherwise from the compressor frequency; otherwise from the estimated power.",
             "data": {
               "potenza_pdc": "Heat pump power draw",
               "compressore": "Compressor running",
+              "frequenza_compressore": "Compressor frequency",
               "temperatura_acs": "Hot water tank temperature",
               "potenza_stimata": "Estimated power while running",
+              "potenza_per_hz": "Power per Hz",
+              "controllo_acs": "Check the tank before activating",
               "acs_massima": "Only activate with the tank below"
             },
             "data_description": {
-              "potenza_pdc": "Optional, from a clamp or a meter. Without it, the estimated power is used while the compressor runs.",
-              "potenza_stimata": "How much the heat pump draws while running, when there is no measurement.",
-              "acs_massima": "Avoids small top-ups: with the tank above this temperature stage 1 is not activated. Needs the tank temperature."
+              "potenza_pdc": "Optional, from a clamp or a meter. It is the most accurate reading: with it, frequency and estimate are not needed.",
+              "frequenza_compressore": "Optional. Without a measurement, the heat pump draw is derived from the compressor speed: frequency times power per Hz. On its own it also tells whether the pump is running.",
+              "potenza_stimata": "How much the heat pump draws while running, when there is neither a measurement nor the frequency. It also counts when the pump started by itself, so a cycle already running in the sun gets longer. Keep it low: a high estimate activates the stage while importing from the grid.",
+              "potenza_per_hz": "How much the heat pump draws for each Hz of the compressor, when the frequency is linked. Read it from the drop in house consumption when the compressor stops: 480 W less at 30 Hz is 16 W/Hz.",
+              "controllo_acs": "When on, stage 1 is activated only with the tank below the temperature below: it avoids small top-ups. Turn it off if the machine's SG also raises the space heating flow temperature: then the contact is useful with a hot tank too. Even when it is off, keep the tank temperature linked: it is what tells a hot water cycle (held until the end) from space heating (not held).",
+              "acs_massima": "With the tank check on, above this temperature stage 1 is not activated. Needs the tank temperature."
             }
           },
           "stadi": {
@@ -76,8 +84,8 @@
               "tenuta_massima": "Maximum hold"
             },
             "data_description": {
-              "tenuta_ciclo": "While the heat pump is heating, the stage is not released until it stops: mid-cycle the machine would stop with the water already above the normal target.",
-              "tenuta_massima": "After this time the hold ends even if the heat pump is still running."
+              "tenuta_ciclo": "While the heat pump heats the tank, the stage is not released until the cycle ends: mid-cycle the machine would stop with the water already above the normal target. With the tank temperature it applies only while the water is rising, and during space heating the stage is released as usual. Without it, it applies while the compressor runs.",
+              "tenuta_massima": "After this time the hold ends even if the heat pump is still heating."
             }
           }
         }
@@ -89,9 +97,10 @@
       "stadio_2_senza_contatto": "Stage 2 needs contact 2.",
       "soglie_invertite": "The stage 2 surplus must be higher than the stage 1 surplus.",
       "fascia_vuota": "Window start and end are the same.",
-      "manca_pompa": "Link at least the compressor or the heat pump power: without them the surplus would be net only, and the pump starting would release the stage by itself.",
+      "manca_pompa": "Link at least one heat pump reading (compressor running, compressor frequency or power draw): without it the surplus would be net only, and the pump starting would release the stage by itself.",
       "contatto_in_uso": "This contact is already driven by another Nexus SG Ready entry.",
-      "contatto_chiuso": "You are removing or changing a contact that is closed right now: the reloaded entry would no longer see it. Open it first (with the «off» mode if this integration drives it, otherwise from the system that drives it), then try again."
+      "contatto_chiuso": "You are removing or changing a contact that is closed right now: the reloaded entry would no longer see it. Open it first (with the «off» mode if this integration drives it, otherwise from the system that drives it), then try again.",
+      "non_potenza": "Grid exchange, production and heat pump power need power sensors (W or kW): an energy counter (kWh) was chosen."
     }
   },
   "options": {
@@ -115,29 +124,37 @@
           },
           "rete": {
             "name": "Grid",
-            "description": "The grid exchange from the meter: it tells how much is exported.",
+            "description": "The grid exchange from the meter: it tells how much is exported. The solar production, if linked, caps the surplus.",
             "data": {
               "scambio_rete": "Grid exchange",
-              "segno_rete": "Meter sign convention"
+              "segno_rete": "Meter sign convention",
+              "produzione_fv": "Solar production"
             },
             "data_description": {
-              "segno_rete": "Suggested from Nexus Fotovoltaico when it reads the same exchange."
+              "segno_rete": "Suggested from Nexus Fotovoltaico when it reads the same exchange.",
+              "produzione_fv": "Optional. The gross surplus cannot exceed the production: if the heat pump draw is overestimated, the production corrects it. Suggested from Nexus Fotovoltaico when it reads the same exchange."
             }
           },
           "pompa": {
             "name": "Heat pump",
-            "description": "Used to compute the surplus including the heat pump's own draw (so the stage does not drop when the pump starts) and to hold the stage until the cycle ends.",
+            "description": "Used to compute the surplus including the heat pump's own draw (so the stage does not drop when the pump starts) and to hold the stage until the cycle ends. The heat pump draw comes from the measurement if there is one; otherwise from the compressor frequency; otherwise from the estimated power.",
             "data": {
               "potenza_pdc": "Heat pump power draw",
               "compressore": "Compressor running",
+              "frequenza_compressore": "Compressor frequency",
               "temperatura_acs": "Hot water tank temperature",
               "potenza_stimata": "Estimated power while running",
+              "potenza_per_hz": "Power per Hz",
+              "controllo_acs": "Check the tank before activating",
               "acs_massima": "Only activate with the tank below"
             },
             "data_description": {
-              "potenza_pdc": "Optional, from a clamp or a meter. Without it, the estimated power is used while the compressor runs.",
-              "potenza_stimata": "How much the heat pump draws while running, when there is no measurement.",
-              "acs_massima": "Avoids small top-ups: with the tank above this temperature stage 1 is not activated. Needs the tank temperature."
+              "potenza_pdc": "Optional, from a clamp or a meter. It is the most accurate reading: with it, frequency and estimate are not needed.",
+              "frequenza_compressore": "Optional. Without a measurement, the heat pump draw is derived from the compressor speed: frequency times power per Hz. On its own it also tells whether the pump is running.",
+              "potenza_stimata": "How much the heat pump draws while running, when there is neither a measurement nor the frequency. It also counts when the pump started by itself, so a cycle already running in the sun gets longer. Keep it low: a high estimate activates the stage while importing from the grid.",
+              "potenza_per_hz": "How much the heat pump draws for each Hz of the compressor, when the frequency is linked. Read it from the drop in house consumption when the compressor stops: 480 W less at 30 Hz is 16 W/Hz.",
+              "controllo_acs": "When on, stage 1 is activated only with the tank below the temperature below: it avoids small top-ups. Turn it off if the machine's SG also raises the space heating flow temperature: then the contact is useful with a hot tank too. Even when it is off, keep the tank temperature linked: it is what tells a hot water cycle (held until the end) from space heating (not held).",
+              "acs_massima": "With the tank check on, above this temperature stage 1 is not activated. Needs the tank temperature."
             }
           },
           "stadi": {
@@ -168,8 +185,8 @@
               "tenuta_massima": "Maximum hold"
             },
             "data_description": {
-              "tenuta_ciclo": "While the heat pump is heating, the stage is not released until it stops: mid-cycle the machine would stop with the water already above the normal target.",
-              "tenuta_massima": "After this time the hold ends even if the heat pump is still running."
+              "tenuta_ciclo": "While the heat pump heats the tank, the stage is not released until the cycle ends: mid-cycle the machine would stop with the water already above the normal target. With the tank temperature it applies only while the water is rising, and during space heating the stage is released as usual. Without it, it applies while the compressor runs.",
+              "tenuta_massima": "After this time the hold ends even if the heat pump is still heating."
             }
           }
         }
@@ -181,9 +198,10 @@
       "stadio_2_senza_contatto": "Stage 2 needs contact 2.",
       "soglie_invertite": "The stage 2 surplus must be higher than the stage 1 surplus.",
       "fascia_vuota": "Window start and end are the same.",
-      "manca_pompa": "Link at least the compressor or the heat pump power: without them the surplus would be net only, and the pump starting would release the stage by itself.",
+      "manca_pompa": "Link at least one heat pump reading (compressor running, compressor frequency or power draw): without it the surplus would be net only, and the pump starting would release the stage by itself.",
       "contatto_in_uso": "This contact is already driven by another Nexus SG Ready entry.",
-      "contatto_chiuso": "You are removing or changing a contact that is closed right now: the reloaded entry would no longer see it. Open it first (with the «off» mode if this integration drives it, otherwise from the system that drives it), then try again."
+      "contatto_chiuso": "You are removing or changing a contact that is closed right now: the reloaded entry would no longer see it. Open it first (with the «off» mode if this integration drives it, otherwise from the system that drives it), then try again.",
+      "non_potenza": "Grid exchange, production and heat pump power need power sensors (W or kW): an energy counter (kWh) was chosen."
     }
   },
   "selector": {

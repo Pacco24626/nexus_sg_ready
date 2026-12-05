@@ -23,29 +23,37 @@
           },
           "rete": {
             "name": "Rete",
-            "description": "Lo scambio con il contatore: da qui si ricava quanto si immette in rete.",
+            "description": "Lo scambio con il contatore: da qui si ricava quanto si immette in rete. La produzione fotovoltaica, se la colleghi, fa da tetto all'esubero.",
             "data": {
               "scambio_rete": "Scambio con la rete",
-              "segno_rete": "Convenzione del contatore"
+              "segno_rete": "Convenzione del contatore",
+              "produzione_fv": "Produzione fotovoltaica"
             },
             "data_description": {
-              "segno_rete": "Proposta da Nexus Fotovoltaico, se legge lo stesso scambio."
+              "segno_rete": "Proposta da Nexus Fotovoltaico, se legge lo stesso scambio.",
+              "produzione_fv": "Facoltativa. L'esubero lordo non puo' superare la produzione: se la potenza della pompa e' stimata troppo alta, la produzione la corregge. Proposta da Nexus Fotovoltaico, se legge lo stesso scambio."
             }
           },
           "pompa": {
             "name": "Pompa di calore",
-            "description": "Servono a calcolare l'esubero al lordo della pompa (cosi' lo stadio non si spegne quando la pompa parte) e a tenere lo stadio fino a fine ciclo.",
+            "description": "Servono a calcolare l'esubero al lordo della pompa (cosi' lo stadio non si spegne quando la pompa parte) e a tenere lo stadio fino a fine ciclo. La potenza della pompa viene dalla misura, se c'e'; altrimenti dalla frequenza del compressore; altrimenti dalla potenza stimata.",
             "data": {
               "potenza_pdc": "Potenza assorbita dalla pompa",
               "compressore": "Compressore attivo",
+              "frequenza_compressore": "Frequenza del compressore",
               "temperatura_acs": "Temperatura del bollitore",
               "potenza_stimata": "Potenza stimata in marcia",
+              "potenza_per_hz": "Potenza per Hz",
+              "controllo_acs": "Controlla il bollitore prima di attivare",
               "acs_massima": "Attiva solo con il bollitore sotto"
             },
             "data_description": {
-              "potenza_pdc": "Facoltativa, da una pinza o da un contatore. Senza, si usa la potenza stimata quando il compressore e' acceso.",
-              "potenza_stimata": "Quanto assorbe la pompa quando gira, se non c'e' una misura. Conta anche quando la pompa e' partita da sola: cosi' un ciclo gia' in corso col sole si allunga.",
-              "acs_massima": "Evita i rabbocchi piccoli: con il bollitore sopra questa temperatura lo stadio 1 non si attiva. Serve la temperatura del bollitore."
+              "potenza_pdc": "Facoltativa, da una pinza o da un contatore. E' la lettura piu' precisa: se c'e', frequenza e stima non servono.",
+              "frequenza_compressore": "Facoltativa. Senza misura, la potenza della pompa si ricava dai giri del compressore: frequenza per potenza per Hz. Basta anche da sola a dire se la pompa e' in marcia.",
+              "potenza_stimata": "Quanto assorbe la pompa quando gira, se non ci sono ne' la misura ne' la frequenza. Conta anche quando la pompa e' partita da sola: cosi' un ciclo gia' in corso col sole si allunga. Meglio stare bassi: una stima alta fa scattare lo stadio mentre si preleva dalla rete.",
+              "potenza_per_hz": "Quanto assorbe la pompa per ogni Hz del compressore, se c'e' la frequenza. Si ricava dal calo del consumo di casa quando il compressore si ferma: 480 W in meno a 30 Hz fanno 16 W/Hz.",
+              "controllo_acs": "Acceso, lo stadio 1 si attiva solo con il bollitore sotto la temperatura qui sotto: evita i rabbocchi piccoli. Spegnilo se lo SG della macchina alza anche la mandata del riscaldamento: allora il contatto serve anche con il bollitore caldo. Anche da spento lascia collegata la temperatura del bollitore: e' quella che distingue un ciclo ACS (si tiene fino a fine ciclo) dal riscaldamento (no).",
+              "acs_massima": "Con il controllo del bollitore acceso, sopra questa temperatura lo stadio 1 non si attiva. Serve la temperatura del bollitore."
             }
           },
           "stadi": {
@@ -76,8 +84,8 @@
               "tenuta_massima": "Tenuta massima"
             },
             "data_description": {
-              "tenuta_ciclo": "Se la pompa sta scaldando, lo stadio non si rilascia finche' non si ferma: a meta' ciclo la macchina si fermerebbe con l'acqua gia' sopra l'obiettivo normale.",
-              "tenuta_massima": "Oltre questo tempo la tenuta cade anche se la pompa gira ancora."
+              "tenuta_ciclo": "Mentre la pompa scalda il bollitore, lo stadio non si rilascia finche' il ciclo non finisce: a meta' ciclo la macchina si fermerebbe con l'acqua gia' sopra l'obiettivo normale. Con la temperatura del bollitore vale solo mentre l'acqua sale, e durante il riscaldamento degli ambienti lo stadio si rilascia come sempre. Senza, vale finche' il compressore gira.",
+              "tenuta_massima": "Oltre questo tempo la tenuta cade anche se la pompa sta ancora scaldando."
             }
           }
         }
@@ -89,9 +97,10 @@
       "stadio_2_senza_contatto": "Per lo stadio 2 serve il contatto 2.",
       "soglie_invertite": "L'esubero per lo stadio 2 deve essere piu' alto di quello per lo stadio 1.",
       "fascia_vuota": "Inizio e fine della fascia oraria coincidono.",
-      "manca_pompa": "Collega almeno il compressore o la potenza della pompa: senza, l'esubero sarebbe solo netto e la pompa che parte rilascerebbe da sola lo stadio.",
+      "manca_pompa": "Collega almeno una lettura della pompa (compressore attivo, frequenza del compressore o potenza assorbita): senza, l'esubero sarebbe solo netto e la pompa che parte rilascerebbe da sola lo stadio.",
       "contatto_in_uso": "Questo contatto e' gia' comandato da un'altra voce di Nexus SG Ready.",
-      "contatto_chiuso": "Stai togliendo o cambiando un contatto che adesso e' chiuso: la voce ricaricata non lo vedrebbe piu'. Aprilo prima (con la modalita' «spento» se lo comanda questa integrazione, altrimenti dal sistema che lo comanda), poi riprova."
+      "contatto_chiuso": "Stai togliendo o cambiando un contatto che adesso e' chiuso: la voce ricaricata non lo vedrebbe piu'. Aprilo prima (con la modalita' «spento» se lo comanda questa integrazione, altrimenti dal sistema che lo comanda), poi riprova.",
+      "non_potenza": "Scambio con la rete, produzione e potenza della pompa vogliono sensori di potenza (W o kW): e' stato scelto un contatore di energia (kWh)."
     }
   },
   "options": {
@@ -115,29 +124,37 @@
           },
           "rete": {
             "name": "Rete",
-            "description": "Lo scambio con il contatore: da qui si ricava quanto si immette in rete.",
+            "description": "Lo scambio con il contatore: da qui si ricava quanto si immette in rete. La produzione fotovoltaica, se la colleghi, fa da tetto all'esubero.",
             "data": {
               "scambio_rete": "Scambio con la rete",
-              "segno_rete": "Convenzione del contatore"
+              "segno_rete": "Convenzione del contatore",
+              "produzione_fv": "Produzione fotovoltaica"
             },
             "data_description": {
-              "segno_rete": "Proposta da Nexus Fotovoltaico, se legge lo stesso scambio."
+              "segno_rete": "Proposta da Nexus Fotovoltaico, se legge lo stesso scambio.",
+              "produzione_fv": "Facoltativa. L'esubero lordo non puo' superare la produzione: se la potenza della pompa e' stimata troppo alta, la produzione la corregge. Proposta da Nexus Fotovoltaico, se legge lo stesso scambio."
             }
           },
           "pompa": {
             "name": "Pompa di calore",
-            "description": "Servono a calcolare l'esubero al lordo della pompa (cosi' lo stadio non si spegne quando la pompa parte) e a tenere lo stadio fino a fine ciclo.",
+            "description": "Servono a calcolare l'esubero al lordo della pompa (cosi' lo stadio non si spegne quando la pompa parte) e a tenere lo stadio fino a fine ciclo. La potenza della pompa viene dalla misura, se c'e'; altrimenti dalla frequenza del compressore; altrimenti dalla potenza stimata.",
             "data": {
               "potenza_pdc": "Potenza assorbita dalla pompa",
               "compressore": "Compressore attivo",
+              "frequenza_compressore": "Frequenza del compressore",
               "temperatura_acs": "Temperatura del bollitore",
               "potenza_stimata": "Potenza stimata in marcia",
+              "potenza_per_hz": "Potenza per Hz",
+              "controllo_acs": "Controlla il bollitore prima di attivare",
               "acs_massima": "Attiva solo con il bollitore sotto"
             },
             "data_description": {
-              "potenza_pdc": "Facoltativa, da una pinza o da un contatore. Senza, si usa la potenza stimata quando il compressore e' acceso.",
-              "potenza_stimata": "Quanto assorbe la pompa quando gira, se non c'e' una misura. Conta anche quando la pompa e' partita da sola: cosi' un ciclo gia' in corso col sole si allunga.",
-              "acs_massima": "Evita i rabbocchi piccoli: con il bollitore sopra questa temperatura lo stadio 1 non si attiva. Serve la temperatura del bollitore."
+              "potenza_pdc": "Facoltativa, da una pinza o da un contatore. E' la lettura piu' precisa: se c'e', frequenza e stima non servono.",
+              "frequenza_compressore": "Facoltativa. Senza misura, la potenza della pompa si ricava dai giri del compressore: frequenza per potenza per Hz. Basta anche da sola a dire se la pompa e' in marcia.",
+              "potenza_stimata": "Quanto assorbe la pompa quando gira, se non ci sono ne' la misura ne' la frequenza. Conta anche quando la pompa e' partita da sola: cosi' un ciclo gia' in corso col sole si allunga. Meglio stare bassi: una stima alta fa scattare lo stadio mentre si preleva dalla rete.",
+              "potenza_per_hz": "Quanto assorbe la pompa per ogni Hz del compressore, se c'e' la frequenza. Si ricava dal calo del consumo di casa quando il compressore si ferma: 480 W in meno a 30 Hz fanno 16 W/Hz.",
+              "controllo_acs": "Acceso, lo stadio 1 si attiva solo con il bollitore sotto la temperatura qui sotto: evita i rabbocchi piccoli. Spegnilo se lo SG della macchina alza anche la mandata del riscaldamento: allora il contatto serve anche con il bollitore caldo. Anche da spento lascia collegata la temperatura del bollitore: e' quella che distingue un ciclo ACS (si tiene fino a fine ciclo) dal riscaldamento (no).",
+              "acs_massima": "Con il controllo del bollitore acceso, sopra questa temperatura lo stadio 1 non si attiva. Serve la temperatura del bollitore."
             }
           },
           "stadi": {
@@ -168,8 +185,8 @@
               "tenuta_massima": "Tenuta massima"
             },
             "data_description": {
-              "tenuta_ciclo": "Se la pompa sta scaldando, lo stadio non si rilascia finche' non si ferma: a meta' ciclo la macchina si fermerebbe con l'acqua gia' sopra l'obiettivo normale.",
-              "tenuta_massima": "Oltre questo tempo la tenuta cade anche se la pompa gira ancora."
+              "tenuta_ciclo": "Mentre la pompa scalda il bollitore, lo stadio non si rilascia finche' il ciclo non finisce: a meta' ciclo la macchina si fermerebbe con l'acqua gia' sopra l'obiettivo normale. Con la temperatura del bollitore vale solo mentre l'acqua sale, e durante il riscaldamento degli ambienti lo stadio si rilascia come sempre. Senza, vale finche' il compressore gira.",
+              "tenuta_massima": "Oltre questo tempo la tenuta cade anche se la pompa sta ancora scaldando."
             }
           }
         }
@@ -181,9 +198,10 @@
       "stadio_2_senza_contatto": "Per lo stadio 2 serve il contatto 2.",
       "soglie_invertite": "L'esubero per lo stadio 2 deve essere piu' alto di quello per lo stadio 1.",
       "fascia_vuota": "Inizio e fine della fascia oraria coincidono.",
-      "manca_pompa": "Collega almeno il compressore o la potenza della pompa: senza, l'esubero sarebbe solo netto e la pompa che parte rilascerebbe da sola lo stadio.",
+      "manca_pompa": "Collega almeno una lettura della pompa (compressore attivo, frequenza del compressore o potenza assorbita): senza, l'esubero sarebbe solo netto e la pompa che parte rilascerebbe da sola lo stadio.",
       "contatto_in_uso": "Questo contatto e' gia' comandato da un'altra voce di Nexus SG Ready.",
-      "contatto_chiuso": "Stai togliendo o cambiando un contatto che adesso e' chiuso: la voce ricaricata non lo vedrebbe piu'. Aprilo prima (con la modalita' «spento» se lo comanda questa integrazione, altrimenti dal sistema che lo comanda), poi riprova."
+      "contatto_chiuso": "Stai togliendo o cambiando un contatto che adesso e' chiuso: la voce ricaricata non lo vedrebbe piu'. Aprilo prima (con la modalita' «spento» se lo comanda questa integrazione, altrimenti dal sistema che lo comanda), poi riprova.",
+      "non_potenza": "Scambio con la rete, produzione e potenza della pompa vogliono sensori di potenza (W o kW): e' stato scelto un contatore di energia (kWh)."
     }
   },
   "selector": {

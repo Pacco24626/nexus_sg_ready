@@ -1,9 +1,9 @@
 """Config flow: contatti da comandare, misure da leggere, soglie e tempi.
 
 Il modulo e' diviso in cinque sezioni e arriva gia' compilato: le entita' sono
-quelle riconosciute dal nome, la convenzione del contatore quella di Nexus
-Fotovoltaico se legge lo stesso scambio, i parametri i valori predefiniti. Le
-stesse sezioni tornano in «Configura».
+quelle riconosciute dal nome, convenzione del contatore e produzione quelle di
+Nexus Fotovoltaico se legge lo stesso scambio, i parametri i valori
+predefiniti. Le stesse sezioni tornano in «Configura».
 """
 
 from __future__ import annotations
@@ -21,6 +21,7 @@ from homeassistant.helpers import selector
 from .const import CONF_ENTITA, CONF_NOME, CONF_PARAMETRI, DOMAIN, IMMISSIONE_POSITIVA, NOME_PREDEFINITO
 from .logica import (
     CAMPI,
+    POTENZE,
     PREDEFINITI,
     SEZIONI,
     SLOT,
@@ -29,6 +30,7 @@ from .logica import (
     errori_modulo,
     parametri_da_modulo,
     proposte,
+    unita_energia,
 )
 
 # Sezioni chiuse all'apertura del modulo: i tempi hanno valori predefiniti
@@ -71,27 +73,62 @@ def _errore_contatto_chiuso(hass: HomeAssistant, vecchie: Mapping[str, str], nuo
     return {}
 
 
+def _e_energia(hass: HomeAssistant, entity_id: str | None) -> bool:
+    """Vero se l'entita' e' un contatore di energia (kWh): non una potenza."""
+    stato = hass.states.get(entity_id) if entity_id else None
+    return stato is not None and unita_energia(stato.attributes.get("unit_of_measurement"))
+
+
+def _errore_unita(hass: HomeAssistant, entita: Mapping[str, str]) -> dict[str, str]:
+    """Errore se per una potenza e' stato scelto un contatore di energia: darebbe
+    numeri senza senso, e come tetto della produzione fermerebbe tutto."""
+    if any(_e_energia(hass, entita.get(chiave)) for chiave in POTENZE):
+        return {"base": "non_potenza"}
+    return {}
+
+
 def _proposte_da_hass(hass: HomeAssistant) -> dict[str, str]:
     """Le entita' proposte: escluse quelle create da questa integrazione e i relè
-    gia' usati da un'altra voce."""
+    gia' usati da un'altra voce; per le potenze, esclusi i contatori di energia."""
     nostre = {
         voce.entity_id for voce in er.async_get(hass).entities.values() if voce.platform == DOMAIN
     }
-    return proposte(hass.states.async_entity_ids(), escludi=nostre | _contatti_in_uso(hass))
+    tutte = hass.states.async_entity_ids()
+    return proposte(
+        tutte,
+        escludi=nostre | _contatti_in_uso(hass),
+        energie={e for e in tutte if _e_energia(hass, e)},
+    )
 
 
-def _segno_proposto(hass: HomeAssistant, scambio: str | None) -> str:
-    """La convenzione di Nexus Fotovoltaico, se legge lo stesso scambio con la rete."""
+def _mappa_fotovoltaico(hass: HomeAssistant, scambio: str | None) -> Mapping[str, Any] | None:
+    """Gli attributi della mappa di Nexus Fotovoltaico che legge lo stesso scambio."""
     if scambio:
         for stato in hass.states.async_all("sensor"):
             attributi = stato.attributes
             if attributi.get("ruolo") != "mappa_fotovoltaico":
                 continue
             if (attributi.get("entita") or {}).get("scambio_rete") == scambio:
-                segno = (attributi.get("opzioni") or {}).get("segno_rete")
-                if segno:
-                    return str(segno)
-    return IMMISSIONE_POSITIVA
+                return attributi
+    return None
+
+
+def _segno_proposto(hass: HomeAssistant, scambio: str | None) -> str:
+    """La convenzione di Nexus Fotovoltaico, se legge lo stesso scambio con la rete."""
+    mappa = _mappa_fotovoltaico(hass, scambio)
+    segno = ((mappa or {}).get("opzioni") or {}).get("segno_rete")
+    return str(segno) if segno else IMMISSIONE_POSITIVA
+
+
+def _con_produzione(hass: HomeAssistant, entita: dict[str, str]) -> dict[str, str]:
+    """La produzione di Nexus Fotovoltaico, se legge lo stesso scambio, vince sul nome."""
+    mappa = _mappa_fotovoltaico(hass, entita.get("scambio_rete"))
+    produzione = ((mappa or {}).get("entita") or {}).get("produzione")
+    if produzione and hass.states.get(produzione) is not None and not _e_energia(hass, produzione):
+        altre = {k: v for k, v in entita.items() if k != "produzione_fv"}
+        if produzione not in altre.values():
+            return {**entita, "produzione_fv": produzione}
+    return entita
 
 
 def _selettore(campo: Campo) -> Any:
@@ -154,13 +191,17 @@ class NexusSgReadyConfigFlow(ConfigFlow, domain=DOMAIN):
             entita = entita_da_modulo(user_input)
             parametri = parametri_da_modulo(user_input)
             nome = (user_input.get(CONF_NOME) or "").strip() or NOME_PREDEFINITO
-            errori = errori_modulo(entita, parametri) or _errore_contatti(entita, _contatti_in_uso(self.hass))
+            errori = (
+                errori_modulo(entita, parametri)
+                or _errore_unita(self.hass, entita)
+                or _errore_contatti(entita, _contatti_in_uso(self.hass))
+            )
             if not errori:
                 return self.async_create_entry(
                     title=nome, data={CONF_ENTITA: entita, CONF_PARAMETRI: parametri}
                 )
         else:
-            entita = _proposte_da_hass(self.hass)
+            entita = _con_produzione(self.hass, _proposte_da_hass(self.hass))
             parametri = {**PREDEFINITI, "segno_rete": _segno_proposto(self.hass, entita.get("scambio_rete"))}
 
         schema = vol.Schema({vol.Required(CONF_NOME, default=nome): str, **_campi(entita, parametri)})
@@ -185,6 +226,7 @@ class NexusSgReadyOptionsFlow(OptionsFlow):
             parametri = parametri_da_modulo(user_input, base)
             errori = (
                 errori_modulo(entita, parametri)
+                or _errore_unita(self.hass, entita)
                 or _errore_contatti(entita, _contatti_in_uso(self.hass, tranne=self.config_entry.entry_id))
                 or _errore_contatto_chiuso(self.hass, attuali.get(CONF_ENTITA) or {}, entita)
             )

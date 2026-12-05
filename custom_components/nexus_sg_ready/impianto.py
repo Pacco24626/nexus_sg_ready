@@ -57,9 +57,10 @@ DURATA_ANOMALIA = 15 * 60
 INTERVALLO_AVVISO_ESTERNO = 60 * 60
 # Notifica della stessa anomalia: al piu' una ogni dieci minuti.
 INTERVALLO_NOTIFICA = 10 * 60
-# Compressore o potenza della pompa illeggibili per poco (rete, riavvio del
-# gateway): si usa l'ultima lettura valida per questo tempo, invece di credere
-# la pompa ferma e rilasciare a meta' ciclo.
+# Compressore, potenza, frequenza o bollitore illeggibili per poco (rete, riavvio
+# del gateway): si usa l'ultima lettura valida per questo tempo, invece di
+# credere la pompa ferma e rilasciare a meta' ciclo. Lo scambio e la produzione
+# no; e la salita del bollitore guarda solo le letture vere (acs_fresca).
 GRAZIA_LETTURE = 10 * 60
 
 
@@ -141,7 +142,10 @@ class Impianto:
             "modalita": self.modalita,
             "esubero_lordo": decisione.esubero if decisione else None,
             "potenza_pdc": decisione.potenza_pdc if decisione else None,
+            "potenza_pdc_da": decisione.potenza_da if decisione else None,
+            "esubero_limitato": decisione.limitato if decisione else None,
             "pompa_in_marcia": decisione.in_marcia if decisione else None,
+            "bollitore_in_salita": decisione.bollitore_in_salita if decisione else None,
             "tenuta": decisione.tenuta if decisione else None,
             "stato_contatti": self.stato_contatti,
             "ultimo_cambio": self.ultimo_cambio,
@@ -217,9 +221,12 @@ class Impianto:
     def _leggi(self, adesso: float) -> Ingressi:
         entita = self.entita
         scambio, unita = self._grezzo("scambio_rete")
+        produzione, unita_fv = self._grezzo("produzione_fv")
         potenza, unita_pdc = self._grezzo("potenza_pdc")
         compressore, _ = self._grezzo("compressore")
+        frequenza, _ = self._grezzo("frequenza_compressore")
         acs, _ = self._grezzo("temperatura_acs")
+        acs_letta = numero(acs)
         return Ingressi(
             immissione=immissione(watt(scambio, unita), str(self.parametri["segno_rete"])),
             potenza_pdc=self._con_grazia("potenza_pdc", watt(potenza, unita_pdc), adesso)
@@ -228,9 +235,16 @@ class Impianto:
             compressore=self._con_grazia("compressore", acceso(compressore), adesso)
             if "compressore" in entita
             else None,
-            acs=numero(acs) if "temperatura_acs" in entita else None,
+            acs=self._con_grazia("temperatura_acs", acs_letta, adesso) if "temperatura_acs" in entita else None,
+            acs_fresca=acs_letta is not None,
             minuti=self._ora_locale(),
             adesso=adesso,
+            frequenza=self._con_grazia("frequenza_compressore", numero(frequenza), adesso)
+            if "frequenza_compressore" in entita
+            else None,
+            # Senza grazia, come lo scambio: un tetto vecchio di minuti potrebbe
+            # tagliare l'esubero di una nuvola gia' passata.
+            produzione=watt(produzione, unita_fv) if "produzione_fv" in entita else None,
         )
 
     async def _async_giro(self, _ora: Any = None) -> None:
@@ -265,8 +279,7 @@ class Impianto:
         self._scadenza_anomalia(adesso)
         cambiato = (
             self.decisione is None
-            or (decisione.stadio, decisione.motivo, decisione.esubero, decisione.tenuta)
-            != (self.decisione.stadio, self.decisione.motivo, self.decisione.esubero, self.decisione.tenuta)
+            or _impronta(decisione) != _impronta(self.decisione)
             or stato != self.stato_contatti
         )
         self.decisione = decisione
@@ -411,6 +424,21 @@ class Impianto:
         self.hass.config_entries.async_update_entry(
             self.entry, options={**self.entry.options, CONF_ENTITA: nuove}
         )
+
+
+def _impronta(decisione: Decisione) -> tuple[Any, ...]:
+    """Cio' che, cambiando, va riscritto nei sensori."""
+    return (
+        decisione.stadio,
+        decisione.motivo,
+        decisione.esubero,
+        decisione.potenza_pdc,
+        decisione.potenza_da,
+        decisione.limitato,
+        decisione.in_marcia,
+        decisione.bollitore_in_salita,
+        decisione.tenuta,
+    )
 
 
 def _minuti_adesso() -> int:

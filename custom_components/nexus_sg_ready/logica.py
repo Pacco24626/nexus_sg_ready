@@ -9,6 +9,12 @@ quello che la pompa sta assorbendo. Cosi' quando la pompa parte e si mangia
 l'esubero la grandezza su cui si decide non crolla, e lo SG non si spegne da solo
 (era il difetto della vecchia logica: la pompa partiva, l'immissione spariva,
 il contatto si apriva e la pompa si fermava).
+
+Quello che la pompa assorbe viene, nell'ordine, da una misura, dalla frequenza
+del compressore (potenza per Hz) o da una stima fissa. E l'esubero lordo non
+puo' superare la produzione fotovoltaica: vorrebbe dire che il resto della casa
+consuma meno di zero. Con una stima troppo alta (1500 W fissi contro i ~500 W di
+una pompa che riscalda a 30 Hz) lo SG scattava mentre si prelevava dalla rete.
 """
 
 from __future__ import annotations
@@ -53,10 +59,40 @@ SLOT: tuple[Slot, ...] = (
         True,
         "rete",
     ),
+    # La potenza istantanea, non l'energia, la previsione o una statistica:
+    # «produzione_fv_oggi», «energia_produzione_fotovoltaica», «produzione_fv_mese»,
+    # «produzione_fv_massima» e simili restano fuori, ovunque sia la parola. «energy»
+    # da sola no: il Nexus-T si chiama «energy_monitor» e la sua produzione e'
+    # proprio quella giusta. I contatori in kWh li scarta comunque il config flow.
+    Slot(
+        "produzione_fv",
+        ("sensor",),
+        r"^(?!.*(giorn|oggi|odiern|ieri|domani|today|daily|mensil|_mese|month|_anno|annual|year|settiman|week"
+        r"|_ora(_|$)|orari|total|lifetime|cumul|kwh|previst|prevision|forecast|stimat|media|mass|max|picco|peak"
+        r"|energia_produ|energy_produ))"
+        r".*(produzione_(fotovoltaic|solare|fv|pv)|(pv|solar)_(power|potenza)$)",
+        False,
+        "rete",
+    ),
     Slot("potenza_pdc", ("sensor",), r"(pdc|pompa_di_calore|heat_?pump).*(potenza|power)(?!.*(termica|therm|output))", False, "pompa"),
     Slot("compressore", ("binary_sensor",), r"compressore(_attivo)?$|compressor(_running|_on)?$", False, "pompa"),
+    # La frequenza attuale, a fine nome: non la massima, la minima o l'obiettivo,
+    # e non quella di un climatizzatore.
+    Slot(
+        "frequenza_compressore",
+        ("sensor",),
+        r"^(?!.*(clima|condizionat|air_?con|split|massim|minim|_max|max_|_min|min_|target|setpoint|obiettivo))"
+        r".*((frequenza|frequency|freq)_?(del_)?(compressore|compressor)|(compressore|compressor)_?(frequenza|frequency|freq|hz))"
+        r"(_hz)?$",
+        False,
+        "pompa",
+    ),
     Slot("temperatura_acs", ("sensor",), r"temp.*(accumulo|boiler|bollitore|acs|dhw)|(accumulo|boiler|bollitore|dhw).*temp", False, "pompa"),
 )
+# Basta una di queste per sapere se la pompa e' in marcia.
+FONTI_MARCIA = ("compressore", "potenza_pdc", "frequenza_compressore")
+# Le voci che devono essere potenze, non contatori di energia.
+POTENZE = ("scambio_rete", "produzione_fv", "potenza_pdc")
 CHIAVI = tuple(slot.chiave for slot in SLOT)
 OBBLIGATORI = tuple(slot.chiave for slot in SLOT if slot.obbligatorio)
 
@@ -66,19 +102,25 @@ def _dividi(entity_id: str) -> tuple[str, str]:
     return dominio, oggetto
 
 
-def proposte(entity_ids: Iterable[str], escludi: Iterable[str] = ()) -> dict[str, str]:
+def proposte(
+    entity_ids: Iterable[str], escludi: Iterable[str] = (), energie: Iterable[str] = ()
+) -> dict[str, str]:
     """Le entita' che sembrano quelle giuste per ogni voce, riconosciute dal nome.
 
     E' solo una proposta per il modulo: a parita', l'ordine alfabetico, cosi' la
     proposta non cambia da un'apertura all'altra. Un'entita' gia' proposta per
-    una voce non viene riproposta per un'altra.
+    una voce non viene riproposta per un'altra. Le «energie» (contatori in kWh)
+    non vengono proposte per le voci che vogliono una potenza, qualunque nome abbiano.
     """
     esclusi = set(escludi)
+    contatori = set(energie)
     tutte = sorted(e for e in entity_ids if "." in e and e not in esclusi)
     scelte: dict[str, str] = {}
     for slot in SLOT:
         for entity_id in tutte:
             dominio, oggetto = _dividi(entity_id)
+            if slot.chiave in POTENZE and entity_id in contatori:
+                continue
             if dominio in slot.domini and entity_id not in scelte.values() and re.search(slot.cerca, oggetto):
                 scelte[slot.chiave] = entity_id
                 break
@@ -126,6 +168,8 @@ CAMPI: tuple[Campo, ...] = (
     Campo("correggi_blocco", "contatti", "booleano", True),
     Campo("segno_rete", "rete", "scelta", IMMISSIONE_POSITIVA, opzioni=tuple(CONVENZIONI_RETE)),
     Campo("potenza_stimata", "pompa", "numero", 1500, 100, 10000, 50, "W"),
+    Campo("potenza_per_hz", "pompa", "numero", 16, 1, 200, 0.5, "W/Hz"),
+    Campo("controllo_acs", "pompa", "booleano", True),
     Campo("acs_massima", "pompa", "numero", 48, 20, 70, 0.5, "°C"),
     Campo("soglia_1", "stadi", "numero", 1000, 0, 20000, 50, "W"),
     Campo("isteresi", "stadi", "numero", 300, 0, 5000, 50, "W"),
@@ -210,9 +254,9 @@ def errori_modulo(entita: Mapping[str, str], parametri: Mapping[str, Any]) -> di
     valori = list(entita.values())
     if len(valori) != len(set(valori)):
         return {"base": "entita_ripetuta"}
-    # Senza compressore ne' potenza della pompa l'esubero sarebbe solo netto: la
-    # pompa che parte si mangerebbe l'esubero e rilascerebbe da sola il contatto.
-    if "compressore" not in entita and "potenza_pdc" not in entita:
+    # Senza nessuna lettura della pompa l'esubero sarebbe solo netto: la pompa
+    # che parte si mangerebbe l'esubero e rilascerebbe da sola il contatto.
+    if not any(chiave in entita for chiave in FONTI_MARCIA):
         return {"base": "manca_pompa"}
     if parametri.get("stadio_2") and "contatto_2" not in entita:
         return {"base": "stadio_2_senza_contatto"}
@@ -256,10 +300,19 @@ def acceso(stato: Any) -> bool | None:
     return None
 
 
+def unita_energia(unita: Any) -> bool:
+    """Vero per Wh, kWh, MWh: un contatore di energia, non una potenza."""
+    return str(unita or "").strip().lower().endswith("wh")
+
+
 def watt(stato: Any, unita: Any) -> float | None:
-    """Una potenza in watt, qualunque sia l'unita' del sensore (W, kW, MW)."""
+    """Una potenza in watt, qualunque sia l'unita' del sensore (W, kW, MW).
+
+    Un contatore di energia non e' una potenza: None, come se non si leggesse,
+    invece di prendere 6,3 kWh del giorno per 6 W.
+    """
     valore = numero(stato)
-    if valore is None:
+    if valore is None or unita_energia(unita):
         return None
     fattore = {"kw": 1000.0, "mw": 1_000_000.0}.get(str(unita or "").strip().lower(), 1.0)
     return valore * fattore
@@ -307,6 +360,23 @@ def in_fascia(minuti: int, inizio: str, fine: str) -> bool:
 # Sopra questa potenza misurata la pompa e' in marcia, se manca il compressore.
 SOGLIA_MARCIA_W = 150
 
+# Il bollitore «si sta scaldando» se la media degli ultimi tre minuti supera di
+# almeno SALITA_ACS la piu' bassa delle medie di tre minuti dell'ultimo quarto
+# d'ora. Medie e non letture singole: il sensore dell'Ecodan, fermo, salta di
+# 1 °C avanti e indietro (53,5 <-> 54,5) per un minuto o due. La piu' bassa e non
+# la prima: a inizio ciclo il bollitore spesso scende di qualche grado prima di
+# salire. Un ciclo ACS sale di 2-5 °C in un quarto d'ora.
+# «Almeno» e non «piu' di»: con un sensore a gradini di 1 °C una salita lenta ma
+# vera fa differenze di 1 esatto, e un «no» a meta' ciclo rilascerebbe lo stadio.
+# Il prezzo: se il sensore di un bollitore fermo resta 3 minuti sul gradino alto,
+# sembra salire per qualche minuto e un rilascio slitta di altrettanto.
+FINESTRA_ACS = 15 * 60
+GRUPPO_ACS = 3 * 60
+LETTURE_GRUPPO = 3
+SALITA_ACS = 1.0
+# Con meno storia di cosi' (appena partiti o ricaricati) non si sa dire.
+STORIA_MINIMA_ACS = 2 * GRUPPO_ACS
+
 
 @dataclass
 class Ingressi:
@@ -318,6 +388,11 @@ class Ingressi:
     acs: float | None  # °C del bollitore, None se non collegato o non leggibile
     minuti: int  # minuti dalla mezzanotte, ora locale
     adesso: float  # secondi, orologio monotono
+    frequenza: float | None = None  # Hz del compressore, None se non collegata o non leggibile
+    produzione: float | None = None  # W del fotovoltaico, None se non collegata o non leggibile
+    # False se «acs» e' l'ultima lettura valida tenuta per grazia: per la regola
+    # del bollitore va bene, ma un valore fermo sembrerebbe un bollitore fermo.
+    acs_fresca: bool = True
 
 
 @dataclass
@@ -328,6 +403,12 @@ class Decisione:
     potenza_pdc: float
     in_marcia: bool
     tenuta: bool
+    # Da dove viene la potenza della pompa: misura, frequenza, stima o ferma.
+    potenza_da: str = "ferma"
+    # L'esubero calcolato superava la produzione ed e' stato riportato a lei.
+    limitato: bool = False
+    # Il bollitore si sta scaldando; None se non c'e' o non si sa ancora dire.
+    bollitore_in_salita: bool | None = None
 
 
 def _w(valore: float) -> str:
@@ -346,13 +427,19 @@ class Decisore:
     - si sale quando l'esubero lordo resta sopra la soglia per tutto il ritardo di
       attivazione, dentro la fascia oraria, dopo la pausa minima dall'ultima
       discesa (anche 2 -> 1: niente altalena fra gli stadi) e, per lo stadio 1,
-      solo se l'acqua del bollitore e' sotto la temperatura indicata: cosi' ogni
-      rabbocco e' abbastanza grande da valere la partenza;
+      se il controllo e' acceso, solo se l'acqua del bollitore e' sotto la
+      temperatura indicata: cosi' ogni rabbocco e' abbastanza grande da valere la
+      partenza. Il controllo si spegne quando lo SG della macchina alza anche la
+      mandata del riscaldamento: allora il contatto serve anche a bollitore caldo;
     - si scende quando l'esubero resta sotto soglia meno isteresi per tutto il
       ritardo di rilascio, o subito fuori fascia; mai prima della durata minima;
-    - mentre la pompa sta scaldando uno stadio chiesto da noi si tiene fino a fine
-      ciclo (al massimo per la tenuta massima): se l'obiettivo tornasse normale a
-      meta' ciclo, la macchina si fermerebbe con l'acqua gia' sopra l'obiettivo;
+    - mentre la pompa scalda il bollitore uno stadio chiesto da noi si tiene fino a
+      fine ciclo (al massimo per la tenuta massima): se l'obiettivo tornasse
+      normale a meta' ciclo, la macchina si fermerebbe con l'acqua gia' sopra
+      l'obiettivo. Con la temperatura del bollitore la tenuta vale solo mentre
+      l'acqua sale: col riscaldamento il compressore gira per ore e lo stadio si
+      terrebbe senza esubero. Senza, o finche' non si sa dire, vale finche' il
+      compressore gira;
     - senza lettura dello scambio non si sale, e si scende come senza esubero.
     """
 
@@ -362,7 +449,8 @@ class Decisore:
     _giu_da: float | None = None
     _cambiato_alle: float | None = None
     _sceso_alle: float | None = None
-    _marcia_da: float | None = None
+    _tenuta_da: float | None = None
+    _storia_acs: list[tuple[float, float]] = field(default_factory=list)
 
     # -------------------------------------------------------------------------
     def _p(self, chiave: str) -> Any:
@@ -376,7 +464,7 @@ class Decisore:
         self._su_da = None
         self._giu_da = None
         if stadio == 0:
-            self._marcia_da = None
+            self._tenuta_da = None
 
     def imposta(self, stadio: int, adesso: float) -> None:
         """Stadio imposto da fuori (per esempio la modalita' «spento»)."""
@@ -392,39 +480,85 @@ class Decisore:
         self._cambiato_alle = adesso - float(self._p("durata_minima")) * 60
         self._su_da = None
         self._giu_da = None
-        self._marcia_da = None
+        self._tenuta_da = None
 
     # -------------------------------------------------------------------------
+    def _bollitore_in_salita(self, acs: float | None, adesso: float) -> bool | None:
+        """Se l'acqua del bollitore sta salendo; None se non si sa dire.
+
+        Tiene un quarto d'ora di letture, le divide in gruppi di tre minuti
+        contati da adesso e confronta la media del gruppo piu' recente con la
+        piu' bassa delle altre.
+        """
+        storia = self._storia_acs
+        while storia and adesso - storia[0][0] >= FINESTRA_ACS:
+            storia.pop(0)
+        # Orologio tornato indietro (non dovrebbe, e' monotono): si riparte.
+        if storia and adesso < storia[-1][0]:
+            storia.clear()
+        if acs is None:
+            return None
+        storia.append((adesso, acs))
+        if adesso - storia[0][0] < STORIA_MINIMA_ACS:
+            return None
+        gruppi: dict[int, list[float]] = {}
+        for quando, temperatura in storia:
+            gruppi.setdefault(int((adesso - quando) // GRUPPO_ACS), []).append(temperatura)
+        # Un gruppo con meno di tre letture e' una lettura sola, non una media:
+        # un salto del sensore basterebbe a farlo sembrare una salita.
+        medie = {indice: sum(valori) / len(valori) for indice, valori in gruppi.items() if len(valori) >= LETTURE_GRUPPO}
+        recente = medie.pop(0, None)
+        if recente is None or not medie:
+            return None
+        # Arrotondata: 42,7 - 41,7 in virgola mobile non fa 1 esatto.
+        return round(recente - min(medie.values()), 6) >= SALITA_ACS
+
     def valuta(self, ingressi: Ingressi, spento: bool = False) -> Decisione:
         """Lo stadio da chiedere adesso, con il perche'.
 
         Con `spento` si calcolano solo le misure: lo stadio resta quello imposto.
         """
         adesso = ingressi.adesso
-        potenza_stimata = float(self._p("potenza_stimata"))
 
         # La pompa: in marcia o no, e quanto assorbe.
         if ingressi.compressore is not None:
             in_marcia = ingressi.compressore
+        elif ingressi.potenza_pdc is not None:
+            in_marcia = ingressi.potenza_pdc > SOGLIA_MARCIA_W
+        elif ingressi.frequenza is not None:
+            in_marcia = ingressi.frequenza > 0
         else:
-            in_marcia = ingressi.potenza_pdc is not None and ingressi.potenza_pdc > SOGLIA_MARCIA_W
+            in_marcia = False
         if ingressi.potenza_pdc is not None:
-            potenza_pdc = max(0.0, ingressi.potenza_pdc)
+            potenza_pdc, potenza_da = max(0.0, ingressi.potenza_pdc), "misura"
+        elif not in_marcia:
+            potenza_pdc, potenza_da = 0.0, "ferma"
+        elif ingressi.frequenza is not None:
+            potenza_pdc = max(0.0, ingressi.frequenza) * float(self._p("potenza_per_hz"))
+            potenza_da = "frequenza"
         else:
-            potenza_pdc = potenza_stimata if in_marcia else 0.0
+            potenza_pdc, potenza_da = float(self._p("potenza_stimata")), "stima"
 
+        # Esubero lordo = quanto si immetterebbe con la pompa spenta. Non puo'
+        # superare la produzione: il resto della casa consumerebbe meno di zero.
         esubero = None if ingressi.immissione is None else ingressi.immissione + potenza_pdc
+        limitato = False
+        if esubero is not None and ingressi.produzione is not None:
+            tetto = max(0.0, ingressi.produzione)
+            if esubero > tetto:
+                esubero, limitato = tetto, True
 
-        # Tenuta: la pompa sta scaldando mentre uno stadio e' attivo.
-        if self.stadio >= 1 and in_marcia:
-            if self._marcia_da is None:
-                self._marcia_da = adesso
+        # Tenuta: la pompa sta scaldando il bollitore mentre uno stadio e' attivo.
+        in_salita = self._bollitore_in_salita(ingressi.acs if ingressi.acs_fresca else None, adesso)
+        if self.stadio >= 1 and in_marcia and in_salita is not False:
+            if self._tenuta_da is None:
+                self._tenuta_da = adesso
         else:
-            self._marcia_da = None
+            self._tenuta_da = None
         in_tenuta = (
             bool(self._p("tenuta_ciclo"))
-            and self._marcia_da is not None
-            and adesso - self._marcia_da < float(self._p("tenuta_massima")) * 60
+            and self._tenuta_da is not None
+            and adesso - self._tenuta_da < float(self._p("tenuta_massima")) * 60
         )
 
         if spento:
@@ -442,6 +576,9 @@ class Decisore:
             potenza_pdc=round(potenza_pdc),
             in_marcia=in_marcia,
             tenuta=in_tenuta,
+            potenza_da=potenza_da,
+            limitato=limitato,
+            bollitore_in_salita=in_salita,
         )
 
     # -------------------------------------------------------------------------
@@ -532,7 +669,7 @@ class Decisore:
             return "Scambio con la rete non disponibile"
         if esubero < soglia:
             return f"Esubero {_w(esubero)} sotto {_w(soglia)}"
-        if self.stadio == 0:
+        if self.stadio == 0 and bool(self._p("controllo_acs")):
             acs_massima = float(self._p("acs_massima"))
             if ingressi.acs is not None and ingressi.acs > acs_massima:
                 return f"Bollitore a {ingressi.acs:g} °C, sopra {acs_massima:g} °C: rabbocco troppo piccolo"
